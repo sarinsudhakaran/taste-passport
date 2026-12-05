@@ -16,9 +16,9 @@ export function TasteGraph({ passport, cart, rated }: { passport: Passport; cart
     };
     const connect = (a: string, b: string) => { if (!edges.some(e => e.a === a && e.b === b)) edges.push({ a, b }); };
     add('you', passport.name, 'you', 'Your answers and orders build this map.', 'Your passport');
-    if (passport.spice) { add('spice', `${passport.spice} spice`, 'habit', `You chose ${passport.spice} in your taste starter.`, 'Taste starter'); connect('you', 'spice'); }
-    if (passport.diet) { add('diet', passport.diet, 'habit', `You chose ${passport.diet} in your taste starter.`, 'Taste starter'); connect('you', 'diet'); }
-    passport.allergies.forEach(a => { add(`allergy-${a}`, `No ${a}`, 'habit', `You asked to avoid ${a}.`, 'Taste starter'); connect('you', `allergy-${a}`); });
+    if (passport.spice) { add('spice', `${passport.spice} spice`, 'habit', `You chose ${passport.spice} in your food rules.`, 'Food rules'); connect('you', 'spice'); }
+    if (passport.diet) { add('diet', passport.diet, 'habit', `You chose ${passport.diet} in your food rules.`, 'Food rules'); connect('you', 'diet'); }
+    passport.allergies.forEach(a => { add(`allergy-${a}`, `No ${a}`, 'habit', `You asked to avoid ${a}.`, 'Food rules'); connect('you', `allergy-${a}`); });
     passport.cuisines.forEach(c => { add(`cuisine-${c}`, c, 'cuisine', `This cuisine is saved in your passport.`, 'Saved passport'); connect('you', `cuisine-${c}`); });
     cart.forEach((entry, index) => {
       if (entry.guestId !== passport.id) return;
