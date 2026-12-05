@@ -7,6 +7,7 @@ import { track } from './lib/analytics';
 import { Icon } from './components/Icon';
 import { LiveTracker } from './components/LiveTracker';
 import { TasteGraph } from './components/TasteGraph';
+import { Signup } from './Signup';
 import './tokens.css';
 import './style.css';
 
@@ -1006,6 +1007,7 @@ createRoot(document.getElementById('root')!).render(
   <BrowserRouter>
     <Routes>
       <Route path="/t/:restaurantId/:tableId" element={<App />} />
+      <Route path="/signup/*" element={<Signup />} />
       <Route path="*" element={<App />} />
     </Routes>
   </BrowserRouter>,

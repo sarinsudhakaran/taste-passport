@@ -58,7 +58,7 @@
   </div>
 
   <div class="hero" id="hero" aria-hidden="true">
-    <div class="foil back-card mono">3 SCRATCH CARDS</div>
+    <div class="foil back-card mono">3 SOURCES · 1 PASSPORT</div>
     <div class="card" id="card">
       <div class="row">
         <div>
@@ -76,7 +76,7 @@
 
   <div>
     <h1 class="serif">Every meal<br>leaves a <em>mark.</em></h1>
-    <p class="lede">One passport for everything you love to eat. Join now and unlock 3 scratch cards from restaurants near you.</p>
+    <p class="lede">One passport for everything you love to eat. Connect Zomato, Swiggy and Gmail, and watch your taste passport build itself.</p>
   </div>
 
   <form id="signup" novalidate>
@@ -105,13 +105,14 @@
     });
     hero.addEventListener('pointerleave', function () { card.style.transform = rest; });
   }
-  // Digits only; a 10-digit number starts the passport flow.
+  // Digits only; a 10-digit number starts the sign-up journey (src/Signup.tsx).
   var phone = document.getElementById('phone'), err = document.getElementById('phone-error');
   phone.addEventListener('input', function () { phone.value = phone.value.replace(/\D/g, '').slice(0, 10); err.textContent = ''; });
   document.getElementById('signup').addEventListener('submit', function (e) {
     e.preventDefault();
     if (phone.value.length !== 10) { err.textContent = 'Enter your 10-digit mobile number.'; phone.focus(); return; }
-    window.location.href = '/t/demo/12';
+    localStorage.setItem('taste-passport-signup', JSON.stringify({ phone: phone.value, name: '', connected: [] }));
+    window.location.href = '/signup/otp';
   });
 </script>
 </body>
