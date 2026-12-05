@@ -76,7 +76,7 @@
 
   <div>
     <h1 class="serif">Every meal<br>leaves a <em>mark.</em></h1>
-    <p class="lede">One passport for everything you love to eat. Connect Zomato, Swiggy and Gmail, and watch your taste passport build itself.</p>
+    <p class="lede">One passport for everything you love to eat. Connect Zomato, Swiggy or your email, and watch your taste passport build itself.</p>
   </div>
 
   <form id="signup" novalidate>
@@ -111,8 +111,8 @@
   document.getElementById('signup').addEventListener('submit', function (e) {
     e.preventDefault();
     if (phone.value.length !== 10) { err.textContent = 'Enter your 10-digit mobile number.'; phone.focus(); return; }
-    localStorage.setItem('taste-passport-signup', JSON.stringify({ phone: phone.value, name: '', connected: [] }));
-    window.location.href = '/signup/otp';
+    localStorage.setItem('taste-passport-signup', JSON.stringify({ phone: phone.value }));
+    window.location.href = '/signup/save';
   });
 </script>
 </body>

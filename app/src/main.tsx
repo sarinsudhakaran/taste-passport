@@ -1,12 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { appHistory, menu, newPassport, passports, restaurant, type Diet, type Dish, type Passport } from './data/mock';
+import { menu, newPassport, passports, restaurant, type Diet, type Dish, type Passport } from './data/mock';
 import { allergyClashes, blockReason, canAddDish, tablePicks, type Mood } from './lib/ranking';
 import { track } from './lib/analytics';
 import { Icon } from './components/Icon';
 import { LiveTracker } from './components/LiveTracker';
-import { TasteGraph } from './components/TasteGraph';
 import { Signup } from './Signup';
 import './tokens.css';
 import './style.css';
@@ -24,12 +23,8 @@ const screens: [string, string][] = [
   ['5.1', 'Send · review the order'],
   ['5.2', 'Send · order sent'],
   ['6.1', 'Wait · track and add more'],
-  ['6.2', 'Wait · save my passport'],
-  ['6.3', 'Wait · swipe 8 dishes'],
-  ['6.4', 'Wait · review and save'],
   ['7.1', 'Rate · your dishes'],
   ['7.2', 'Rate · done'],
-  ['7.3', 'My passport (taste graph)'],
 ];
 const diets: Diet[] = ['veg', 'eggetarian', 'non-veg', 'vegan', 'jain'];
 const allergies = ['dairy', 'gluten', 'peanut', 'tree nut', 'egg', 'fish', 'shellfish'];
@@ -42,11 +37,10 @@ const UNCONFIRMED = 'Ingredients not confirmed by the restaurant — dishes may 
 
 type Member = Passport & { holder: boolean; done: boolean; joinedAt: number };
 type Sent = { dishId: string; qty: number; at: number; part: number; served: boolean };
-type Found = { name: string; cuisine: string };
-type State = { members: Member[]; mood: Mood; cart: Record<string, number>; sent: Sent[]; found: Found[]; leftOut: string[]; phone: string; rated: Record<string, string> };
+type State = { members: Member[]; mood: Mood; cart: Record<string, number>; sent: Sent[]; phone: string; rated: Record<string, string> };
 
 const KEY = 'taste-passport-v2';
-const fresh = (): State => ({ members: [], mood: 'regulars', cart: {}, sent: [], found: [], leftOut: [], phone: '', rated: {} });
+const fresh = (): State => ({ members: [], mood: 'regulars', cart: {}, sent: [], phone: '', rated: {} });
 const load = (): State => {
   try {
     return { ...fresh(), ...JSON.parse(localStorage.getItem(KEY) || '{}') };
@@ -74,15 +68,11 @@ function App() {
   const [otpError, setOtpError] = useState(false);
   const [timer, setTimer] = useState(30);
   const [resends, setResends] = useState(0);
-  const [saveFlow, setSaveFlow] = useState(false); // phone + OTP is saving a passport, not loading one
   const [adding, setAdding] = useState(false); // the guest form is for someone the host is adding
   const [tab, setTab] = useState<'picks' | 'menu'>('picks');
   const [search, setSearch] = useState('');
   const [vegOnly, setVegOnly] = useState(false);
   const [friend, setFriend] = useState('');
-  const [fetching, setFetching] = useState('');
-  const [fetchFailed, setFetchFailed] = useState('');
-  const [swipe, setSwipe] = useState(0);
   const [online, setOnline] = useState(navigator.onLine);
 
   const { members, cart, sent } = state;
@@ -136,7 +126,6 @@ function App() {
   };
   const startOver = (next: string) => {
     setState(fresh());
-    setSaveFlow(false);
     setAdding(false);
     setResends(0);
     setOtp('');
@@ -153,35 +142,6 @@ function App() {
   const joinTable = (member: Member) => {
     setState((s) => ({ ...s, members: [...s.members, member] }));
     track('diner_joined', { holder: member.holder, afterSend: sent.length > 0 });
-  };
-  // Apps and swipes only add taste (cuisines, go-to dishes). They never set or change food rules (edge case 19).
-  const savePassport = () => {
-    setState((s) => ({
-      ...s,
-      members: s.members.map((m, i) =>
-        i === 0 ? { ...m, holder: true, cuisines: unique([...m.cuisines, ...s.found.map((f) => f.cuisine)]), tags: unique([...m.tags, ...s.found.map((f) => f.name)]) } : m,
-      ),
-    }));
-    track('passport_saved', { items: state.found.length });
-    setSaveFlow(false);
-    go('6.1');
-  };
-  const startSave = (found: Found[], leftOut: string[], next: string) => {
-    setState((s) => ({ ...s, found, leftOut }));
-    setSwipe(0);
-    go(next);
-  };
-  const fetchTaste = (source: string) => {
-    setFetching(source);
-    setFetchFailed('');
-    window.setTimeout(() => {
-      setFetching('');
-      const results = appHistory[source];
-      track('taste_fetched', { source, found: results.length });
-      if (!results.length || !host) return setFetchFailed(source);
-      const kept = results.filter((d) => canAddDish(host, d));
-      startSave(kept, results.filter((d) => !kept.includes(d)).map((d) => d.name), '6.4');
-    }, 900);
   };
   const sendOrder = () => {
     const at = Date.now();
@@ -374,9 +334,7 @@ function App() {
       case '1.2':
         content = (
           <>
-            {saveFlow
-              ? head('SAVE MY PASSPORT', <>Save it with your <i>number.</i></>, 'Your number is how your passport finds you at the next table.')
-              : head('I HAVE A PASSPORT', <>Bring your passport to the <i>table.</i></>, 'We’ll text you a code. Entering it is your consent to load your passport here.')}
+            {head('I HAVE A PASSPORT', <>Bring your passport to the <i>table.</i></>, 'We’ll text you a code. Entering it is your consent to load your passport here.')}
             <label htmlFor="phone" className="section-label">
               MOBILE NUMBER
             </label>
@@ -403,8 +361,8 @@ function App() {
                 },
                 state.phone.length !== 10,
               )}
-              {textButton(saveFlow ? 'Not now' : 'Join as guest instead', () => (saveFlow ? go('6.1') : startOver('2.1')))}
-              <p className="fine">Prototype: no message is sent{saveFlow ? '.' : ', and any number loads Aarav’s demo passport.'}</p>
+              {textButton('Join as guest instead', () => startOver('2.1'))}
+              <p className="fine">Prototype: no message is sent, and any number loads Aarav’s demo passport.</p>
             </div>
           </>
         );
@@ -413,9 +371,9 @@ function App() {
         content = (
           <>
             {head(
-              saveFlow ? 'SAVE MY PASSPORT' : 'YOUR CODE IS YOUR CONSENT',
+              'YOUR CODE IS YOUR CONSENT',
               <>Enter your six-digit <i>code.</i></>,
-              saveFlow ? 'Entering the code saves your passport to this number.' : 'Entering the code lets this table load your passport. Nothing loads without it.',
+              'Entering the code lets this table load your passport. Nothing loads without it.',
             )}
             <label className="section-label" htmlFor="otp">
               VERIFICATION CODE
@@ -444,16 +402,15 @@ function App() {
             >
               {timer > 0 ? `Resend in ${timer}s` : 'Resend code'}
             </button>
-            {resends >= 2 && !saveFlow && (
+            {resends >= 2 && (
               <>
                 <p className="warning">Still no code? You don’t need a passport to order.</p>
                 {outline('Join as guest', () => startOver('2.1'))}
               </>
             )}
             <div className="bottom">
-              {primary(saveFlow ? 'Verify and save' : 'Verify and load my passport', () => {
+              {primary('Verify and load my passport', () => {
                 if (otp.length !== 6) return setOtpError(true);
-                if (saveFlow) return savePassport();
                 setState((s) => ({ ...fresh(), phone: s.phone, members: [seat(passports[0], true)] }));
                 track('passport_loaded', { passport: passports[0].id });
                 go('2.2');
@@ -722,7 +679,7 @@ function App() {
             </div>
             <div className="bottom">
               {primary('Track the order', () => go('6.1'))}
-              {!host.holder && textButton('Save my passport', () => go('6.2'))}
+              {!host.holder && textButton('Save my passport', () => navigate('/signup/save'))}
             </div>
           </>
         );
@@ -744,101 +701,12 @@ function App() {
             />
             {outline(cartCount ? `Order more · ${cartCount} waiting to send` : 'Order more', () => go(cartCount ? '5.1' : '4.2'))}
             {outline('Someone joined late? Add them', () => go('3.1'))}
-            {host.holder ? outline('See my passport', () => go('7.3')) : outline('Save my passport', () => go('6.2'))}
+            {host.holder ? outline('See my passport', () => navigate('/signup/passport')) : outline('Save my passport', () => navigate('/signup/save'))}
             <p className="fine">Bill and pay come in phase 2. Tonight, pay your server as usual.</p>
             <div className="bottom">{primary('Rate the meal', () => go('7.1'), !sent.length)}</div>
           </>
         );
         break;
-      case '6.2':
-        content = host && (
-          <>
-            {head('SAVE MY PASSPORT', <>Fetch your taste from your <i>apps.</i></>, 'We read past orders only. Apps never set or change your food rules.')}
-            <div className="options">
-              {Object.keys(appHistory).map((source) => (
-                <button className="option" key={source} disabled={!!fetching} onClick={() => fetchTaste(source)}>
-                  <span>{source}</span>
-                  <span>{fetching === source ? 'Reading…' : 'Fetch'}</span>
-                </button>
-              ))}
-            </div>
-            {fetching && <p role="status">Reading your past orders from {fetching}…</p>}
-            {fetchFailed && (
-              <p className="warning" role="alert">
-                {fetchFailed} found nothing. You can still build your passport another way.
-              </p>
-            )}
-            {section('OR SKIP THE APPS')}
-            {outline('Swipe 8 dishes instead', () => startSave([], [], '6.3'))}
-            {outline('Save tonight’s order only', () => startSave(sentDishes.filter((d) => canAddDish(host, d)), [], '6.4'))}
-            <p className="fine">Prototype: nothing is really fetched, and Email finds nothing to show the fallback.</p>
-          </>
-        );
-        break;
-      case '6.3': {
-        const deck = host ? menu.filter((d) => canAddDish(host, d)).slice(0, 8) : [];
-        const card = deck[swipe];
-        content = (
-          <>
-            {head(`DISH ${Math.min(swipe + 1, deck.length)} OF ${deck.length}`, <>Would you <i>order this?</i></>, 'Only dishes your food rules allow are shown.')}
-            {card ? (
-              <>
-                <div className="swipe-card">
-                  <span className="mono">
-                    {card.spice} · {card.cuisine}
-                  </span>
-                  <strong className="serif">{card.name}</strong>
-                  <span>{card.description}</span>
-                </div>
-                <div className="bottom">
-                  {primary('Yes, I’d order it', () => {
-                    setState((s) => ({ ...s, found: [...s.found, card] }));
-                    setSwipe(swipe + 1);
-                  })}
-                  {textButton('Not for me', () => setSwipe(swipe + 1))}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="empty">That’s all of them. You liked {state.found.length}.</div>
-                <div className="bottom">{primary('Review what we found', () => go('6.4'))}</div>
-              </>
-            )}
-          </>
-        );
-        break;
-      }
-      case '6.4':
-        content = host && (
-          <>
-            {head('REVIEW AND SAVE', <>Check what we <i>found.</i></>, 'Tap anything that isn’t you to remove it. Then save.')}
-            {state.found.length ? (
-              <div className="chips">
-                {state.found.map((f) => (
-                  <button className="chip active" key={f.name} aria-label={`Remove ${f.name}`} onClick={() => setState((s) => ({ ...s, found: s.found.filter((x) => x.name !== f.name) }))}>
-                    {f.name} <Icon name="close" />
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="empty">Nothing to add. Saving keeps your name and food rules for next time.</div>
-            )}
-            {state.leftOut.length > 0 && <p className="warning">Left out: {state.leftOut.join(', ')}. Your food rules block them, and apps never change your rules.</p>}
-            {section('YOUR FOOD RULES · UNCHANGED')}
-            <p className="muted">{rulesOf(host)}</p>
-            <div className="bottom">
-              {host.holder
-                ? primary('Save to my passport', savePassport)
-                : primary('Save with my number', () => {
-                    setSaveFlow(true);
-                    go('1.2');
-                  })}
-              {textButton('Not now', () => go('6.1'))}
-            </div>
-          </>
-        );
-        break;
-
       // 7 · Rate
       case '7.1':
         content = (
@@ -869,19 +737,7 @@ function App() {
               TONIGHT
             </div>
             <div className="bottom">
-              {host.holder ? primary('See my passport', () => go('7.3')) : primary('Save my passport', () => go('6.2'))}
-              {textButton('Back to the table', () => go('6.1'))}
-            </div>
-          </>
-        );
-        break;
-      case '7.3':
-        content = host && (
-          <>
-            {head('YOUR TASTE PASSPORT', <>Your taste, <i>mapped.</i></>, 'Your food rules, tonight’s dishes and your ratings.')}
-            <TasteGraph passport={host} cart={sentDishes.map((dish) => ({ dish, guestId: host.id }))} rated={state.rated} />
-            <div className="bottom">
-              {!host.holder && primary('Save my passport', () => go('6.2'))}
+              {host.holder ? primary('See my passport', () => navigate('/signup/passport')) : primary('Save my passport', () => navigate('/signup/save'))}
               {textButton('Back to the table', () => go('6.1'))}
             </div>
           </>

@@ -1,197 +1,195 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Dish, Passport } from '../data/mock';
-import { pattern, type GraphEdge, type GraphNode } from '../lib/graph';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import type { GraphNode, Label, TasteGraph as Graph } from '../lib/graph';
 
-type Placed = GraphNode & { x: number; y: number; vx: number; vy: number };
-const W = 320, H = 440, CX = 160, CY = 220;
-const clampX = (x: number) => Math.max(62, Math.min(W - 62, x));
-const clampY = (y: number) => Math.max(24, Math.min(H - 36, y));
+// Screen G of the v3 design: a Neo4j-style graph with saved Cypher questions, labelled relationships and springy nodes.
+const W = 342, H = 300, CX = 171, CY = 150;
+const LOOK: Record<Label, { fill: string; ring: string }> = {
+  Person: { fill: '#F4F1EA', ring: '#E3C38B' }, Dish: { fill: '#F2A07B', ring: '#C9774F' }, Flavour: { fill: '#7FE0B0', ring: '#4FAE82' },
+  Allergen: { fill: '#FF8A7A', ring: '#C95A4C' }, Restaurant: { fill: '#9DB4FF', ring: '#6E86D1' }, Locked: { fill: 'transparent', ring: '#8A8781' },
+};
+type Body = GraphNode & { x: number; y: number; vx: number; vy: number };
 
-/** A force-directed view of a node-and-relationship graph. New nodes pop in near the centre; old ones keep their place. */
-export function GraphView({ graph, compact = false }: { graph: { nodes: GraphNode[]; edges: GraphEdge[] }; compact?: boolean }) {
-  const [nodes, setNodes] = useState<Placed[]>([]);
-  const [filter, setFilter] = useState('all');
-  const [selected, setSelected] = useState('you');
-  const [iteration, setIteration] = useState(0);
-  const svg = useRef<SVGSVGElement>(null);
-  const drag = useRef<string | null>(null);
-  const nodesRef = useRef<Placed[]>([]);
-  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+export function TasteGraph({ graph }: { graph: Graph }) {
+  const [q, setQ] = useState('all');
+  const [sel, setSel] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const stage = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: string; sx: number; sy: number; moved: boolean } | null>(null);
+  const suppress = useRef(false);
+  const raf = useRef(0);
 
-  useEffect(() => {
-    const next = graph.nodes.map((n, i) => {
-      const old = nodesRef.current.find((x) => x.id === n.id);
-      const angle = i * 2.4;
-      const reach = still ? 60 + (i % 3) * 40 : 30;
-      return { ...n, x: old?.x ?? (n.id === 'you' ? CX : clampX(CX + Math.cos(angle) * reach)), y: old?.y ?? (n.id === 'you' ? CY : clampY(CY + Math.sin(angle) * reach)), vx: 0, vy: 0 };
-    });
-    nodesRef.current = next;
-    setNodes(next);
-    setIteration((x) => x + 1);
-  }, [graph, still]);
+  const bodies = useMemo<Body[]>(
+    () => graph.nodes.map((n, i) => ({ ...n, x: n.id === 'you' ? CX : CX + Math.cos(i * 2.39996) * 95, y: n.id === 'you' ? CY : CY + Math.sin(i * 2.39996) * 95, vx: 0, vy: 0 })),
+    [graph],
+  );
+  const by = useMemo(() => Object.fromEntries(bodies.map((n) => [n.id, n])), [bodies]);
 
-  useEffect(() => {
-    if (still) return;
-    let frame = 0, calm = 0;
+  const step = () => {
+    for (const n of bodies) { n.vx += (CX - n.x) * 0.0015; n.vy += (CY - n.y) * 0.0015; }
+    for (let i = 0; i < bodies.length; i++)
+      for (let j = i + 1; j < bodies.length; j++) {
+        const a = bodies[i], b = bodies[j], dx = b.x - a.x || 0.1, dy = b.y - a.y || 0.1, d2 = Math.max(dx * dx + dy * dy, 25), d = Math.sqrt(d2);
+        const f = Math.min(2.2, 1400 / d2), fx = (dx / d) * f, fy = (dy / d) * f;
+        a.vx -= fx; a.vy -= fy; b.vx += fx; b.vy += fy;
+      }
+    for (const [p, t, type] of graph.edges) {
+      const a = by[p], b = by[t], dx = b.x - a.x, dy = b.y - a.y, d = Math.max(1, Math.hypot(dx, dy));
+      const rest = type === 'LEARNING' ? 120 : p === 'you' ? 100 : 70, f = (d - rest) * 0.012;
+      a.vx += (dx / d) * f; a.vy += (dy / d) * f; b.vx -= (dx / d) * f; b.vy -= (dy / d) * f;
+    }
+    let energy = 0;
+    for (const n of bodies) {
+      if (drag.current?.id === n.id) { n.vx = n.vy = 0; continue; }
+      n.vx *= 0.84; n.vy *= 0.84;
+      const nx = n.x + n.vx, ny = n.y + n.vy;
+      n.x = Math.max(n.r, Math.min(W - n.r, nx)); n.y = Math.max(n.r, Math.min(H - n.r, ny));
+      if (n.x !== nx) n.vx = 0;
+      if (n.y !== ny) n.vy = 0;
+      energy += Math.abs(n.vx) + Math.abs(n.vy);
+    }
+    return energy;
+  };
+  const start = () => {
+    if (raf.current) return;
     const tick = () => {
-      const next = nodesRef.current.map((n) => ({ ...n }));
-      for (let i = 0; i < next.length; i++)
-        for (let j = i + 1; j < next.length; j++) {
-          const a = next[i], b = next[j];
-          const dx = b.x - a.x || 0.1, dy = b.y - a.y || 0.1;
-          const d = Math.max(10, Math.hypot(dx, dy));
-          const force = 1500 / (d * d);
-          a.vx -= (dx / d) * force; a.vy -= (dy / d) * force;
-          b.vx += (dx / d) * force; b.vy += (dy / d) * force;
-        }
-      graph.edges.forEach((e) => {
-        const a = next.find((n) => n.id === e.a), b = next.find((n) => n.id === e.b);
-        if (!a || !b) return;
-        const dx = b.x - a.x, dy = b.y - a.y, d = Math.max(1, Math.hypot(dx, dy));
-        const f = (d - 80) * 0.012;
-        a.vx += (dx / d) * f; a.vy += (dy / d) * f;
-        b.vx -= (dx / d) * f; b.vy -= (dy / d) * f;
-      });
-      let energy = 0;
-      next.forEach((n) => {
-        if (drag.current === n.id) return void (n.vx = n.vy = 0);
-        n.vx = (n.vx + (CX - n.x) * 0.002) * 0.82;
-        n.vy = (n.vy + (CY - n.y) * 0.002) * 0.82;
-        n.x = clampX(n.x + n.vx);
-        n.y = clampY(n.y + n.vy);
-        energy = Math.max(energy, Math.abs(n.vx) + Math.abs(n.vy));
-      });
-      nodesRef.current = next;
-      setNodes(next);
-      calm = energy < 0.06 ? calm + 1 : 0;
-      if (calm < 20) frame = requestAnimationFrame(tick);
+      raf.current = 0;
+      const energy = step();
+      redraw();
+      if (energy > 0.25 || drag.current) raf.current = requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [graph.edges, iteration, still]);
+    raf.current = requestAnimationFrame(tick);
+  };
+  useEffect(() => {
+    // Reduced motion: lay the graph out at once instead of animating it into place.
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { for (let i = 0; i < 400; i++) step(); redraw(); }
+    else start();
+    return () => { cancelAnimationFrame(raf.current); raf.current = 0; };
+  }, [bodies]);
 
-  const move = (e: React.PointerEvent<SVGSVGElement>) => {
-    const m = svg.current?.getScreenCTM();
-    if (!drag.current || !svg.current || !m) return;
-    const p = svg.current.createSVGPoint();
-    p.x = e.clientX;
-    p.y = e.clientY;
-    const pos = p.matrixTransform(m.inverse());
-    const next = nodesRef.current.map((n) => (n.id === drag.current ? { ...n, x: clampX(pos.x), y: clampY(pos.y), vx: 0, vy: 0 } : n));
-    nodesRef.current = next;
-    setNodes(next);
+  const query = graph.queries.find((x) => x.key === q) ?? graph.queries[0];
+  const lit = (id: string) => !query.show || query.show.includes(id);
+  const visible = bodies.filter((n) => lit(n.id));
+  const rels = graph.edges.filter(([a, b]) => lit(a) && lit(b)).length;
+  const counts = visible.reduce<Partial<Record<Label, number>>>((c, n) => ({ ...c, [n.label]: (c[n.label] ?? 0) + 1 }), {});
+  const picked = by[sel];
+
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current, el = stage.current;
+    if (!d || !el) return;
+    const r = el.getBoundingClientRect(), n = by[d.id];
+    if (Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 4) d.moved = true;
+    n.x = Math.max(n.r, Math.min(W - n.r, ((e.clientX - r.left) / r.width) * W));
+    n.y = Math.max(n.r, Math.min(H - n.r, ((e.clientY - r.top) / r.height) * H));
+    setTouched(true);
+    start();
   };
   const drop = () => {
+    if (!drag.current) return;
+    suppress.current = drag.current.moved;
     drag.current = null;
-    setIteration((x) => x + 1);
+    start();
   };
-  const rearrange = () => {
-    const next = nodesRef.current.map((n, i) => ({ ...n, x: 50 + ((i * 89) % 220), y: 40 + ((i * 137) % 350), vx: 0, vy: 0 }));
-    nodesRef.current = next;
-    setNodes(next);
-    setIteration((x) => x + 1);
+  const shake = () => {
+    bodies.forEach((n, i) => { n.vx = Math.cos(i * 2.39996) * 14; n.vy = Math.sin(i * 2.39996) * 14; });
+    setTouched(true);
+    start();
   };
+  const share = () => navigator.clipboard?.writeText(`My food aura: ${graph.aura}. ${graph.auraSub}`).then(() => setCopied(true), () => setCopied(false));
 
-  const shown = (n: GraphNode) => filter === 'all' || n.category === 'you' || n.category === filter;
-  const active = nodes.find((n) => n.id === selected) || nodes[0];
-  // With a couple of dozen nodes, naming every one is unreadable: name the big picture, and the neighbourhood of whatever is tapped.
-  const near = (n: GraphNode) => selected !== 'you' && graph.edges.some((e) => (e.a === selected && e.b === n.id) || (e.b === selected && e.a === n.id));
-  const named = (n: GraphNode) => n.id === 'you' || n.id === selected || near(n) || filter === n.category || (filter === 'all' && (n.category === 'cuisine' || n.category === 'habit' || nodes.length <= 12));
-  const links = active ? graph.edges.filter((e) => e.type && (e.a === active.id || e.b === active.id)) : [];
   return (
     <>
-      {!compact && <div className="chips graph-filters">
-        {['all', 'cuisine', 'dish', 'place', 'habit'].map((f) => (
-          <button key={f} className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
-            {f}
+      <div className="fp-leather aura">
+        <span>
+          <span className="mono" style={{ color: '#A08560' }}>YOUR FOOD AURA</span>
+          <span className="fp-aura">{graph.aura}</span>
+          <span className="mono" style={{ fontSize: 10, color: '#A09D96' }}>{graph.auraSub}</span>
+        </span>
+        <button type="button" className="add" onClick={share}>{copied ? 'COPIED' : 'SHARE MY AURA'}</button>
+      </div>
+      <div className="queries">
+        {graph.queries.map((x) => (
+          <button type="button" key={x.key} className={`pill ${q === x.key ? 'on' : ''}`} aria-pressed={q === x.key} onClick={() => { setQ(x.key); setSel(''); }}>
+            {x.label}
           </button>
         ))}
-      </div>}
-      <div className="graph">
-        <svg ref={svg} viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Interactive taste graph. Use the node buttons below for keyboard access." onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
-          {graph.edges.map((e) => {
-            const a = nodes.find((n) => n.id === e.a), b = nodes.find((n) => n.id === e.b);
-            if (!a || !b) return null;
-            const lit = (selected === a.id || selected === b.id) && shown(a) && shown(b);
-            return <line key={`${e.a}-${e.type}-${e.b}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={`graph-line ${lit ? 'lit' : ''}`} />;
-          })}
-          {nodes.map((n) => {
-            const r = n.id === 'you' ? 20 : n.category === 'dish' ? 9 : 12;
+      </div>
+      <div className="console">
+        <span className="mono cypher"><span style={{ color: '#E3C38B' }}>$ </span>{query.cypher}</span>
+        <span className="mono" style={{ fontSize: 10, color: '#7FE0B0' }}>{visible.length} nodes, {rels} {rels === 1 ? 'relationship' : 'relationships'}</span>
+      </div>
+      <div className="stage" ref={stage} onPointerMove={move} onPointerUp={drop} onPointerLeave={drop} onPointerCancel={drop} role="group" aria-label="Taste graph. Drag circles to move them.">
+        <svg viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
+          <defs>
+            {['#FF8A7A', '#4A4844', '#E3C38B', '#5E5B56'].map((c) => (
+              <marker key={c} id={`arrow-${c.slice(1)}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" fill={c} /></marker>
+            ))}
+          </defs>
+          {graph.edges.map(([a, b, type]) => {
+            const A = by[a], B = by[b], dx = B.x - A.x, dy = B.y - A.y, len = Math.max(1, Math.hypot(dx, dy)), ux = dx / len, uy = dy / len;
+            const x1 = A.x + ux * A.r, y1 = A.y + uy * A.r, x2 = B.x - ux * (B.r + 2), y2 = B.y - uy * (B.r + 2);
+            const on = lit(a) && lit(b), hot = (sel && (a === sel || b === sel)) || (query.show && on);
+            const red = type === 'AVOIDS' || type === 'CONTAINS', ghost = type === 'LEARNING';
+            const color = red ? '#FF8A7A' : ghost ? '#4A4844' : hot ? '#E3C38B' : '#5E5B56';
             return (
-              <g
-                key={n.id}
-                opacity={shown(n) ? 1 : 0.18}
-                onPointerDown={(e) => {
-                  drag.current = n.id;
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  setSelected(n.id);
-                }}
-                style={{ cursor: 'grab', touchAction: 'none' }}
-              >
-                <circle cx={n.x} cy={n.y} r={r} className={`node node-pop ${n.category} ${selected === n.id ? 'node-selected' : ''}`} />
-                {named(n) && (
-                  <text x={n.x} y={n.y + r + 12} textAnchor="middle">
-                    {n.label}
-                  </text>
-                )}
+              <g key={`${a}-${b}`} opacity={on ? 1 : 0.12}>
+                <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={color} strokeWidth={hot && !red ? 2 : 1.5} markerEnd={`url(#arrow-${color.slice(1)})`} className={hot && !red && !ghost ? 'fp-flow' : ''} />
+                <text x={(x1 + x2) / 2} y={(y1 + y2) / 2} className="rel" fill={hot ? '#F3DDB0' : '#8A8781'}>{type}</text>
               </g>
             );
           })}
         </svg>
+        {bodies.map((n) => {
+          const chosen = sel === n.id, on = lit(n.id), locked = n.label === 'Locked', dragging = drag.current?.id === n.id;
+          return (
+            <button
+              type="button"
+              key={n.id}
+              className="node"
+              aria-pressed={chosen}
+              aria-label={`${locked ? 'Locked' : n.label}: ${n.props[0][1]}`}
+              onPointerDown={(e) => { drag.current = { id: n.id, sx: e.clientX, sy: e.clientY, moved: false }; start(); }}
+              onClick={() => { if (suppress.current) return void (suppress.current = false); setSel(chosen ? '' : n.id); }}
+              style={{
+                left: `${((n.x - n.r) / W) * 100}%`, top: `${((n.y - n.r) / H) * 100}%`, width: `${((n.r * 2) / W) * 100}%`,
+                border: `${chosen ? 3 : locked ? 1.5 : 2}px ${locked ? 'dashed' : 'solid'} ${chosen ? '#FFFFFF' : LOOK[n.label].ring}`,
+                background: LOOK[n.label].fill, color: locked ? '#A09D96' : '#0A0A0B', opacity: on ? 1 : 0.18,
+                boxShadow: `0 0 ${locked ? 0 : chosen || dragging ? 18 : on && query.show ? 10 : 0}px ${LOOK[n.label].fill}`, transform: `scale(${dragging ? 1.12 : 1})`,
+              }}
+            >
+              {n.id === 'you' && <span className="fp-halo" />}
+              {n.caption}
+            </button>
+          );
+        })}
+        <button type="button" className="shake" onClick={shake} aria-label="Shake the graph">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#E3C38B" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4" /></svg>
+        </button>
+        <span className="mono hint" style={{ opacity: touched ? 0 : 1 }}>DRAG ANYTHING · TAP FOR DETAILS</span>
       </div>
-      {!compact && <button className="text-button" onClick={rearrange}>
-        Re-arrange graph
-      </button>}
-      {!compact && active && (
-        <div className="graph-detail" aria-live="polite">
-          <span className="mono">
-            {active.category.toUpperCase()} · {active.source}
-          </span>
-          <strong>{active.label}</strong>
-          <p>{active.note}</p>
-          {links.slice(0, 6).map((e) => (
-            <code key={`${e.a}-${e.type}-${e.b}`}>{pattern(graph, e)}</code>
-          ))}
-          {links.length > 6 && <p>and {links.length - 6} more relationships.</p>}
-        </div>
-      )}
-      {!compact && <div className="node-buttons" aria-label="Graph nodes">
-        {nodes.filter(shown).map((n) => (
-          <button className="chip" key={n.id} onClick={() => setSelected(n.id)} aria-pressed={selected === n.id}>
-            {n.label}
-          </button>
-        ))}
-      </div>}
+      <div className="card detail" aria-live="polite">
+        {picked ? (
+          <>
+            <div className="detail-head">
+              <span className="tag" style={{ background: picked.label === 'Locked' ? '#8A8781' : LOOK[picked.label].fill }}>:{picked.label}</span>
+              <span className="detail-name">{picked.props[0][1]}</span>
+            </div>
+            {picked.props.slice(1).map(([k, v]) => (
+              <div className="prop" key={k}><span className="mono">{k.toUpperCase()}</span><span>{v}</span></div>
+            ))}
+          </>
+        ) : (
+          <>
+            <span className="answer">{query.answer}</span>
+            <div className="legend">
+              {(Object.keys(counts) as Label[]).map((k) => (
+                <span key={k} className="tag" style={{ background: LOOK[k].fill, color: k === 'Locked' ? '#A09D96' : '#0A0A0B', border: `1px ${k === 'Locked' ? 'dashed' : 'solid'} ${LOOK[k].ring}` }}>{k} ({counts[k]})</span>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
     </>
   );
-}
-
-/** The passport graph at the table: the diner's food rules, tonight's dishes and their ratings. */
-export function TasteGraph({ passport, cart, rated }: { passport: Passport; cart: { dish: Dish; guestId: string }[]; rated: Record<string, string> }) {
-  const graph = useMemo(() => {
-    const nodes: GraphNode[] = [];
-    const edges: GraphEdge[] = [];
-    const add = (id: string, label: string, category: GraphNode['category'], note: string, source: string) => {
-      if (!nodes.some((n) => n.id === id)) nodes.push({ id, label, category, note, source });
-    };
-    const connect = (a: string, b: string, type: string) => {
-      if (!edges.some((e) => e.a === a && e.b === b)) edges.push({ a, b, type });
-    };
-    add('you', passport.name, 'you', 'Your food rules and orders build this map.', 'Your passport');
-    if (passport.spice) { add('spice', `${passport.spice} spice`, 'habit', `You like it ${passport.spice}.`, 'Saved passport'); connect('you', 'spice', 'HAS_HABIT'); }
-    if (passport.diet) { add('diet', passport.diet, 'habit', `You eat ${passport.diet}.`, 'Food rules'); connect('you', 'diet', 'FOLLOWS'); }
-    passport.allergies.forEach((a) => { add(`allergy-${a}`, `No ${a}`, 'habit', `You asked to avoid ${a}.`, 'Food rules'); connect('you', `allergy-${a}`, 'AVOIDS'); });
-    passport.cuisines.forEach((c) => { add(`cuisine-${c}`, c, 'cuisine', 'This cuisine is saved in your passport.', 'Saved passport'); connect('you', `cuisine-${c}`, 'LIKES'); });
-    cart.forEach((entry, index) => {
-      if (entry.guestId !== passport.id) return;
-      const { dish } = entry;
-      const detail = rated[String(index)];
-      add(`cuisine-${dish.cuisine}`, dish.cuisine, 'cuisine', `You ordered ${dish.name}, a ${dish.cuisine} dish.`, 'Your table order');
-      add(`dish-${dish.id}`, dish.name, 'dish', `You ordered ${dish.name}.${detail ? ` Your rating: ${detail}.` : ''}`, detail ? 'Your table order · your rating' : 'Your table order');
-      connect('you', `dish-${dish.id}`, 'ORDERED');
-      connect(`dish-${dish.id}`, `cuisine-${dish.cuisine}`, 'OF_CUISINE');
-    });
-    return { nodes, edges };
-  }, [passport, cart, rated]);
-  return <GraphView graph={graph} />;
 }
